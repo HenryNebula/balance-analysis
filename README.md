@@ -12,6 +12,9 @@ track row by row, and printed section totals must match the rows they
 summarize. A parse that fails any check raises `VerificationError` naming
 the exact divergence.
 
+An image-only page without extractable text also blocks verification, even
+when the readable pages balance. OCR the affected pages and retry.
+
 ## Install
 
 ```console

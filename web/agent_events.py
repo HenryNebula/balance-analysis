@@ -18,7 +18,7 @@ Vocabulary (events.jsonl; `turn` replaces the REPL's round — 0 is the
 baseline/canned zone before the loop starts):
 
     run_started {model}
-    frames      {statements, name, lines}
+    frames      {statements, name, lines, pages?, image_only_pages?}
     tool        {turn, name, args, result}     one per call+result pair
     gate        {turn, verdict}                py_gate's full verdict JSON
     parser      {turn, content}                parser.py snapshot after a
@@ -170,12 +170,17 @@ class TraceDeriver:
                 self.model = "canned script"  # drop the staged path
             events.append({"type": "run_started", "model": self.model})
         elif name == "frames":
-            found = re.match(r"(\d+) statement\(s\); (.*?): (\d+) lines", body)
+            found = re.match(
+                r"(\d+) statement\(s\); (.*?): (\d+) lines"
+                r"(?:; (\d+) pages; image-only: (\[(?:\d+(?:, \d+)*)?\]))?",
+                body)
             if found:
-                events.append({"type": "frames",
-                               "statements": int(found.group(1)),
-                               "name": found.group(2),
-                               "lines": int(found.group(3))})
+                event = {"type": "frames", "statements": int(found.group(1)),
+                         "name": found.group(2), "lines": int(found.group(3))}
+                if found.group(4):
+                    event["pages"] = int(found.group(4))
+                    event["image_only_pages"] = json.loads(found.group(5))
+                events.append(event)
         elif name.startswith("tool call: "):
             tool = name.removeprefix("tool call: ")
             self._pending_call = (tool, json_object(body))

@@ -1,4 +1,8 @@
 Statement to parse: {{ name }} ({{ pages }} pages, {{ lines }} lines).
+{% if unread_pages is defined and unread_pages %}
+Image-only pages with no extractable text: {{ unread_pages }}.
+These pages are invisible to the parser. OCR them before verification.
+{% endif %}
 {% if others %}
 Full statement set (the `stmt` tool argument indexes it):
 {{ others }}
