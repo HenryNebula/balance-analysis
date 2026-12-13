@@ -14,7 +14,8 @@ arithmetic, not vibes: a parser ships only if its output reconciles.
 A statement arrives as FRAMES — extracted layout, plain data
 (statementledger.frames):
 
-    {"name": ..., "lines": [{"page": int, "y": int,
+    {"name": ..., "pages": int, "image_only_pages": [int, ...],
+      "lines": [{"page": int, "y": int,
                              "items": [[text, x1, x2], ...]}, ...]}
 
 Writing a parser for a new bank is a REPL loop with an LLM (or by hand): the
@@ -90,8 +91,8 @@ def parse(pdf: str, key: str | None = None):
     or, when the bank's parser covers a multi-account PDF (several accounts,
     each with its own balances), a LIST of dicts, one per account, each
     verified (see parse_all for the always-a-list form). Every ledger is
-    tagged with its "_key"; VerificationError is raised when no parser
-    reconciles — that is the engine."""
+    tagged with its "_key". VerificationError is raised when no parser
+    verifies the PDF, including when image-only pages need OCR."""
     key_, result = _verified(pdf, key)
     for ledger in ledgers_of(result):
         ledger["_key"] = key_

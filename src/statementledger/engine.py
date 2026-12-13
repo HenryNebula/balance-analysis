@@ -909,12 +909,25 @@ def evaluate(parse_fn, statements: list[dict], key: str | None = None,
     returning the same count per statement. Arithmetic that reconciles over
     a different number of ledgers is partial (or split) coverage the gate
     cannot otherwise see, so it fails with a coverage error instead of
-    verifying. Statements absent from the map carry no expectation."""
+    verifying. Statements absent from the map carry no expectation. A known
+    image-only page also blocks verification even if the readable rows
+    reconcile."""
     results = []
     clean = 0
     for frames in statements:
         entry = {"name": frames["name"], "ok": False, "rows": 0, "error": ""}
         expected = (expect_ledgers or {}).get(frames["name"])
+        image_only_pages = list(frames.get("image_only_pages", []))
+        coverage_warning = ""
+        if image_only_pages:
+            pages = ", ".join(f"page {index + 1}" for index in image_only_pages)
+            coverage_warning = (
+                f"No extractable text on image-only PDF {pages}. "
+                "OCR the affected pages before verification."
+            )
+            entry["coverage"] = {"pages": frames["pages"],
+                                 "image_only_pages": image_only_pages}
+            entry["warnings"] = [coverage_warning]
         try:
             stmt = parse_fn(frames)
         except Exception as error:  # noqa: BLE001 - the verdict IS the catcher
@@ -943,6 +956,8 @@ def evaluate(parse_fn, statements: list[dict], key: str | None = None,
                         "with one canonical dict PER account); arithmetic that "
                         "reconciles over a subset of the accounts is partial "
                         "coverage")
+                elif coverage_warning:
+                    entry["error"] = f"coverage: {coverage_warning}"
                 else:
                     entry["ok"] = True
                     clean += 1

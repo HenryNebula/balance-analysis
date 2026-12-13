@@ -110,6 +110,33 @@ def render_prompt(template: str, **context) -> str:
     return _prompt_env.get_template(template).render(**context)
 
 
+def _page_count(statement: dict) -> int:
+    if "pages" in statement:
+        return statement["pages"]
+    # Older frames only carry the set of page indices seen in text lines.
+    return 1 + max((line["page"] for line in statement["lines"]), default=-1)
+
+
+def _statement_task(statements: list[dict]) -> str:
+    first = statements[0]
+    other_statements = []
+    unread_pages = []
+    for index, statement in enumerate(statements):
+        if len(statements) > 1:
+            other_statements.append(
+                f"  {index}: {statement['name']} ({_page_count(statement)} pages)")
+        pages = statement.get("image_only_pages", [])
+        if pages:
+            labels = ", ".join(f"page {page + 1}" for page in pages)
+            unread_pages.append(f"{statement['name']}: {labels}")
+    return render_prompt(
+        "agent_task.j2.md",
+        name=first["name"], pages=_page_count(first), lines=len(first["lines"]),
+        others="\n".join(other_statements),
+        unread_pages="; ".join(unread_pages),
+    )
+
+
 AGENT_SYSTEM_PROMPT = render_prompt("agent_system.j2.md")
 
 
@@ -1102,10 +1129,14 @@ def agent_loop(
             return None, False, [{"outcome": str(error)[:400]}]
     statements = frames["statements"]
     first = statements[0]
+    pages = _page_count(first)
+    image_only_pages = first.get("image_only_pages", [])
     trace.log("frames", f"{len(statements)} statement(s); {first['name']}: "
-              f"{len(first['lines'])} lines")
+              f"{len(first['lines'])} lines; {pages} pages; "
+              f"image-only: {json.dumps(image_only_pages)}")
     trace.emit("frames", statements=len(statements), name=first["name"],
-               lines=len(first["lines"]))
+               lines=len(first["lines"]), pages=pages,
+               image_only_pages=image_only_pages)
     ctx = Ctx(workdir=workdir, statements=statements, trace=trace,
               require_key=require_key, pins=pins)
 
@@ -1119,14 +1150,7 @@ def agent_loop(
         return (ctx.best[1] if ctx.best else None), False, [{"outcome": result[:400]}]
 
     system = system_prompt or AGENT_SYSTEM_PROMPT
-    task = task_message or render_prompt(
-        "agent_task.j2.md",
-        name=first["name"],
-        pages=1 + max(line["page"] for line in first["lines"]),
-        lines=len(first["lines"]),
-        others="\n".join(f"  {i}: {s['name']}" for i, s in enumerate(statements))
-        if len(statements) > 1 else "",
-    )
+    task = task_message or _statement_task(statements)
     messages: list[dict] = [
         {"role": "system", "content": system},
         {"role": "user", "content": task},
@@ -1398,16 +1422,9 @@ def main() -> int:
         if pins:
             trace.log("coverage pins", json.dumps(pins))
             print(f"coverage pinned from baseline: {pins}")
-        first = frames["statements"][0]
-        task_message = render_prompt(
-            "agent_task.j2.md",
-            name=first["name"],
-            pages=1 + max(line["page"] for line in first["lines"]),
-            lines=len(first["lines"]),
-            others="\n".join(f"  {i}: {s['name']}" for i, s in enumerate(frames["statements"]))
-            if len(frames["statements"]) > 1 else "",
-        ) + ("\n\nBaseline verdict (the CURRENT parser.py, run on every "
-             "statement):\n" + py_feedback(verdict))
+        task_message = _statement_task(frames["statements"]) + (
+            "\n\nBaseline verdict (the CURRENT parser.py, run on every "
+            "statement):\n" + py_feedback(verdict))
         system += "\n\n" + render_prompt("agent_maintain_addendum.j2.md")
         require_key = args.key
 

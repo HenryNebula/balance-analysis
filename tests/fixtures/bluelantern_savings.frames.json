@@ -2,6 +2,8 @@
   "statements": [
     {
       "name": "bluelantern_savings.pdf",
+      "pages": 1,
+      "image_only_pages": [],
       "lines": [
         {
           "page": 0,

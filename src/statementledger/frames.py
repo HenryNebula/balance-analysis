@@ -17,6 +17,7 @@ extractor's frames).
 Output — the FRAMES contract every registered parser is written against:
 
     {"statements": [{"name": "test1.pdf",
+                     "pages": 2, "image_only_pages": [1],
                      "lines": [{"page": 0, "y": 700,
                                 "items": [["Account number:", 20, 150],
                                           ["1234 5678", 160, 320]]},
@@ -24,6 +25,8 @@ Output — the FRAMES contract every registered parser is written against:
                     ...]}
 
 ONE element per statement; parse(frames) receives ONE of those elements.
+Page indices are zero-based. Blank pages count toward "pages"; only pages
+with images but no extractable words appear in "image_only_pages".
 y grows downward (it is the binned bottom edge of the line's first item);
 items are x-ordered [text, x1, x2] triples.
 """
@@ -33,7 +36,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from statementledger.pdfhealth import ScannedPdfError, has_images, heal, \
+from statementledger.pdfhealth import ScannedPdfError, heal, \
     healable_fonts
 
 # Same constants the rust engine used: 2pt/3pt word tolerances (pdfplumber's
@@ -90,17 +93,19 @@ def _avg_char_width(item: dict) -> float:
     return width / num_chars if num_chars else 0.0
 
 
-def _text_items(pdf: Path) -> list[dict]:
-    """Extract one PDF into canonically ordered text items:
-    [{text, x1, y1, x2, y2, page, y1_bin}] sorted by (page, y1_bin, x1)."""
+def _text_items(pdf: Path) -> tuple[list[dict], int, list[int]]:
+    """Extract sorted text items, PDF page count and unread image-page indices."""
     import pdfplumber
 
     text_items: list[dict] = []
+    image_only_pages: list[int] = []
     y1_bins = _Bins()
 
     with pdfplumber.open(str(pdf)) as doc:
+        page_count = len(doc.pages)
         for page_index, page in enumerate(doc.pages):
             curr_y1_bin = 0
+            has_text = False
             for word in page.extract_words(x_tolerance=X_TOL, y_tolerance=Y_TOL):
                 # Non-upright / vertical text never carries statement data
                 # and interferes with extraction — the rust engine skipped it.
@@ -109,6 +114,7 @@ def _text_items(pdf: Path) -> list[dict]:
                 text = word["text"].strip()
                 if not text:
                     continue
+                has_text = True
                 item = {
                     "text": text,
                     "x1": _round(word["x0"]),
@@ -158,9 +164,11 @@ def _text_items(pdf: Path) -> list[dict]:
                         continue
 
                 text_items.append(item)
+            if not has_text and page.images:
+                image_only_pages.append(page_index)
 
     text_items.sort(key=lambda it: (it["page"], it["y1_bin"], it["x1"]))
-    return text_items
+    return text_items, page_count, image_only_pages
 
 
 def _statement(pdf: Path, name: str | None = None) -> dict:
@@ -171,14 +179,16 @@ def _statement(pdf: Path, name: str | None = None) -> dict:
     and gate pins key on it)."""
     lines = []
     curr_bin = None
-    for item in _text_items(pdf):
+    items, page_count, image_only_pages = _text_items(pdf)
+    for item in items:
         if lines and item["page"] == lines[-1]["page"] and item["y1_bin"] == curr_bin:
             lines[-1]["items"].append([item["text"], item["x1"], item["x2"]])
         else:
             curr_bin = item["y1_bin"]
             lines.append({"page": item["page"], "y": item["y1"],
                           "items": [[item["text"], item["x1"], item["x2"]]]})
-    return {"name": name or pdf.name, "lines": lines}
+    return {"name": name or pdf.name, "pages": page_count,
+            "image_only_pages": image_only_pages, "lines": lines}
 
 
 def _readable_copy(pdf: Path, workdir: Path) -> Path:
@@ -218,7 +228,7 @@ def frames_for(pdfs: list[Path], workdir: Path) -> dict:
         if source != pdf:
             healed.append(pdf.name)
         statement = _statement(source, name=pdf.name)
-        if not statement["lines"] and has_images(source):
+        if not statement["lines"] and statement["image_only_pages"]:
             raise ScannedPdfError(
                 f"{pdf.name}: the PDF has no text layer (a scanned image) — "
                 "run OCR on it (e.g. `ocrmypdf statement.pdf out.pdf`) and "
